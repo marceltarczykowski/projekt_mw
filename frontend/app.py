@@ -2,40 +2,62 @@ import streamlit as st
 import requests
 import os
 
-st.title("Rezerwacja biletów")
-
-if "komunikat" in st.session_state:
-    st.success(st.session_state.pop("komunikat"))
-
-try:
-    response = requests.get(os.environ["BACKEND_URL"] + "/events", timeout = 5)
-    response.raise_for_status()   
-
-    st.table(response.json())
-    event = st.selectbox("Wydarzenie", response.json(), format_func=lambda e: e["name"]) 
-    seats = requests.get(f"{os.environ['BACKEND_URL']}/events/{event['id']}/seats", timeout=5).json()
-except requests.exceptions.RequestException as e:
-    st.error(f"Błąd połączenia: Nie udało się pobrać danych z backendu.\nSzczegóły: {e}")
-
-st.table([
-    {"Miejsce": s["label"], "Status": "zajęte" if s["reserved"] else "wolne"}
-    for s in seats
-])
+BACKEND_URL = os.environ["BACKEND_URL"]
 
 
-free = [s for s in seats if not s["reserved"]]
-if not free:
-    st.info("Brak wolnych miejsc")
-else:
+def widok_rezerwacji():
+    st.title("Rezerwacja biletów")
+
+    if "komunikat" in st.session_state:
+        st.success(st.session_state.pop("komunikat"))
+
+    try:
+        response = requests.get(f"{BACKEND_URL}/events", timeout=5)
+        response.raise_for_status()
+        events = response.json()
+    except requests.exceptions.RequestException as e:
+        st.error(f"Błąd połączenia z backendem.\nSzczegóły: {e}")
+        st.stop()
+
+    if not events:
+        st.info("Brak dostępnych wydarzeń.")
+        st.stop()
+
+    st.table(events)
+    event = st.selectbox("Wydarzenie", events, format_func=lambda e: e["name"])
+
+    try:
+        seats_resp = requests.get(f"{BACKEND_URL}/events/{event['id']}/seats", timeout=5)
+        seats_resp.raise_for_status()
+        seats = seats_resp.json()
+    except requests.exceptions.RequestException as e:
+        st.error(f"Nie udało się pobrać listy miejsc.\nSzczegóły: {e}")
+        st.stop()
+
+    st.table([
+        {"Miejsce": s["label"], "Status": "zajęte" if s["reserved"] else "wolne"}
+        for s in seats
+    ])
+
+    free = [s for s in seats if not s["reserved"]]
+    if not free:
+        st.info("Brak wolnych miejsc")
+        return
+
     seat = st.selectbox("Wybierz miejsce", free, format_func=lambda s: s["label"])
     email = st.text_input("E-mail")
 
     if st.button("Zarezerwuj"):
-        r = requests.post(
-            f"{os.environ['BACKEND_URL']}/reservations",
-            json={"seat_id": seat["id"], "email": email},
-            timeout=5,
-        )
+        try:
+            r = requests.post(
+                f"{BACKEND_URL}/reservations",
+                json={"seat_id": seat["id"], "email": email},
+                timeout=5,
+            )
+        except requests.exceptions.RequestException as e:
+            st.error(f"Błąd połączenia: {e}")
+            return
+
         if r.status_code == 201:
             st.session_state["komunikat"] = (
                 f"Zarezerwowano miejsce {seat['label']} (nr rezerwacji {r.json()['id']})"
@@ -45,3 +67,61 @@ else:
             st.error(r.json().get("detail", "Błąd rezerwacji"))
         else:
             st.error("Błąd rezerwacji")
+
+
+def widok_listy_rezerwacji():
+    st.title("Lista rezerwacji")
+
+    if "komunikat" in st.session_state:
+        st.success(st.session_state.pop("komunikat"))
+
+    try:
+        response = requests.get(f"{BACKEND_URL}/reservations", timeout=5)
+        response.raise_for_status()
+        reservations = response.json()
+    except requests.exceptions.RequestException as e:
+        st.error(f"Nie udało się pobrać rezerwacji.\nSzczegóły: {e}")
+        st.stop()
+
+    if not reservations:
+        st.info("Brak aktywnych rezerwacji.")
+        return
+
+    st.table([
+        {
+            "ID": r["id"],
+            "Wydarzenie": r["name"],
+            "Miejsce": r["label"],
+            "E-mail": r["email"],
+            "Data": r["created_at"],
+        }
+        for r in reservations
+    ])
+
+    st.subheader("Anulowanie rezerwacji")
+    selected = st.selectbox(
+        "Wybierz rezerwację do usunięcia",
+        reservations,
+        format_func=lambda r: f"#{r['id']} – {r['name']} ({r['label']}, {r['email']})",
+    )
+
+    if st.button("Anuluj rezerwację"):
+        try:
+            r = requests.delete(f"{BACKEND_URL}/reservations/{selected['id']}", timeout=5)
+        except requests.exceptions.RequestException as e:
+            st.error(f"Błąd połączenia: {e}")
+            return
+
+        if r.status_code == 200:
+            st.session_state["komunikat"] = f"Usunięto rezerwację #{selected['id']}"
+            st.rerun()
+        else:
+            st.error(r.json().get("detail", "Nie udało się usunąć rezerwacji"))
+
+
+strona = st.sidebar.radio("Nawigacja", ["Rezerwacja miejsc", "Lista rezerwacji"])
+
+if strona == "Rezerwacja miejsc":
+    widok_rezerwacji()
+else:
+    widok_listy_rezerwacji()
