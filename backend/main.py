@@ -1,9 +1,39 @@
+import json
 import os
 import psycopg
+import redis
+from fastapi import FastAPI, HTTPException, status
+from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
-from fastapi import FastAPI,HTTPException,status
 
-app=FastAPI()
+app = FastAPI()
+
+
+cache = redis.Redis(host=os.environ["REDIS_HOST"], port=6379, decode_responses=True)
+CACHE_TTL = 60  
+
+
+def cache_get(key):
+    try:
+        return cache.get(key)
+    except redis.RedisError:
+        return None
+
+
+def cache_set(key, value):
+    try:
+        cache.set(key, value, ex=CACHE_TTL)
+    except redis.RedisError:
+        pass
+
+
+def clear_seats_cache():
+    try:
+        for key in cache.scan_iter("seats:*"):
+            cache.delete(key)
+    except redis.RedisError:
+        pass
+
 
 def get_conn():
     return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
@@ -17,10 +47,15 @@ def pokaz_wydarzenia():
 
 @app.get("/events/{event_id}/seats")
 def pokaz_miejsca(event_id: int):
+    key = f"seats:{event_id}"
+    cached = cache_get(key)
+    if cached is not None:
+        return json.loads(cached)
+
     with get_conn() as conn:
         if not conn.execute("SELECT 1 FROM events WHERE id = %s", (event_id,)).fetchone():
             raise HTTPException(404, "Event not found")
-        return conn.execute(
+        seats = conn.execute(
             """
             SELECT s.id, s.label, (r.id IS NOT NULL) AS reserved
             FROM seats s
@@ -31,9 +66,11 @@ def pokaz_miejsca(event_id: int):
             (event_id,),
         ).fetchall()
 
+    cache_set(key, json.dumps(seats))
+    return seats
 
 
-@app.get("/reservations") #lista zasobów
+@app.get("/reservations")  # lista zasobów
 def pokaz_rezerwacje():
     query = """
         SELECT reservations.id, reservations.email, reservations.created_at, seats.label, events.name
@@ -70,14 +107,21 @@ def stworz_rezerwacje(dane: dict):
         if istniejaca_rezerwacja is not None:
             raise HTTPException(status_code=409, detail="To miejsce jest już zarezerwowane")
 
-        
-        return conn.execute(
-            "INSERT INTO reservations (seat_id, email) VALUES (%s, %s) "
-            "RETURNING id, seat_id, email, created_at",
-            (seat_id, email),
-        ).fetchone()
-        
-@app.get("/reservations/{reservation_id}") #pojedynczy zasób
+        try:
+            nowa = conn.execute(
+                "INSERT INTO reservations (seat_id, email) VALUES (%s, %s) "
+                "RETURNING id, seat_id, email, created_at",
+                (seat_id, email),
+            ).fetchone()
+        except UniqueViolation:
+            raise HTTPException(status_code=409, detail="To miejsce jest już zarezerwowane")
+
+    # po commicie, żeby nikt nie wczytał do cache starych danych
+    clear_seats_cache()
+    return nowa
+
+
+@app.get("/reservations/{reservation_id}")  # pojedynczy zasób
 def pobierz_id_rezerwacji(reservation_id: int):
     query = """
         SELECT reservations.id, reservations.email, reservations.created_at, seats.label, events.name
@@ -98,18 +142,19 @@ def pobierz_id_rezerwacji(reservation_id: int):
 @app.delete("/reservations/{reservation_id}")
 def usun_rezerwacje(reservation_id: int):
     with get_conn() as conn:
-        cursor = conn.execute(
+        usuniete = conn.execute(
             "DELETE FROM reservations WHERE id = %s",
             (reservation_id,)
+        ).rowcount
+
+    if usuniete == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Rezerwacja o podanym ID nie istnieje"
         )
 
-        if cursor.rowcount == 0:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Rezerwacja o podanym ID nie istnieje"
-            )
-
-        return {"message": "Rezerwacja została usunięta", "id": reservation_id}
+    clear_seats_cache()
+    return {"message": "Rezerwacja została usunięta", "id": reservation_id}
 
 @app.get("/health")
 def health():
@@ -119,4 +164,3 @@ def health():
     except Exception:
         raise HTTPException(503, "Database unavailable")
     return {"status": "ok"}
-    
