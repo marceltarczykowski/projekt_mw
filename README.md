@@ -114,3 +114,26 @@ Odpowiedź 404:
 
 Gdy identyfikator w ścieżce nie jest liczbą (np. `/reservations/abc`) albo ciało
 żądania nie jest obiektem JSON, FastAPI zwraca standardowy kod 422.
+
+
+
+## Moduł bonusowy: cache (Redis)
+Endpoint `GET /events/{event_id}/seats` jest najczęściej wywoływany, więc jego wynik
+jest zapisywany w Redisie (klucz `seats:{event_id}`, TTL 60 s)
+
+- pierwsze zapytanie czyta z bazy i zapisuje wynik w cache
+- kolejne zapytania są obsługiwane z cache, bez dostępu do bazy
+- po utworzeniu i po usunięciu rezerwacji cache miejsc jest czyszczony 
+- gdy Redis jest niedostępny, backend czyta dane z bazy 
+
+## Moduł bonusowy: monitoring (Prometheus + Grafana)
+
+- backend wystawia metryki pod `GET /metrics` (zapytania HTTP i ich czasy oraz własne
+  liczniki: `reservations_created_total`, `reservations_deleted_total`,
+  `seats_cache_hits_total`, `seats_cache_misses_total`)
+- Prometheus co 5 sekund pobiera metryki z backendu 
+- Grafana ma automatycznie skonfigurowane źródło danych oraz dashboard
+  "Rezerwacje - monitoring" 
+
+  1..50 | ForEach-Object { curl.exe -s localhost:8000/events/1/seats | Out-Null }
+  

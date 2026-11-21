@@ -3,14 +3,24 @@ import os
 import psycopg
 import redis
 from fastapi import FastAPI, HTTPException, status
+from prometheus_client import Counter
+from prometheus_fastapi_instrumentator import Instrumentator
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
 app = FastAPI()
 
+#metryki Prometheus wystawia GET /metrics 
+Instrumentator(excluded_handlers=["/metrics", "/health"]).instrument(app).expose(app)
 
+RESERVATIONS_CREATED = Counter("reservations_created", "Liczba utworzonych rezerwacji")
+RESERVATIONS_DELETED = Counter("reservations_deleted", "Liczba usuniętych rezerwacji")
+CACHE_HITS = Counter("seats_cache_hits", "Trafienia w cache miejsc")
+CACHE_MISSES = Counter("seats_cache_misses", "Pudła w cache miejsc")
+
+#cache (Redis)
 cache = redis.Redis(host=os.environ["REDIS_HOST"], port=6379, decode_responses=True)
-CACHE_TTL = 60  
+CACHE_TTL = 60  # sekundy
 
 
 def cache_get(key):
@@ -50,8 +60,10 @@ def pokaz_miejsca(event_id: int):
     key = f"seats:{event_id}"
     cached = cache_get(key)
     if cached is not None:
+        CACHE_HITS.inc()
         return json.loads(cached)
 
+    CACHE_MISSES.inc()
     with get_conn() as conn:
         if not conn.execute("SELECT 1 FROM events WHERE id = %s", (event_id,)).fetchone():
             raise HTTPException(404, "Event not found")
@@ -118,6 +130,7 @@ def stworz_rezerwacje(dane: dict):
 
     # po commicie, żeby nikt nie wczytał do cache starych danych
     clear_seats_cache()
+    RESERVATIONS_CREATED.inc()
     return nowa
 
 
@@ -154,6 +167,7 @@ def usun_rezerwacje(reservation_id: int):
         )
 
     clear_seats_cache()
+    RESERVATIONS_DELETED.inc()
     return {"message": "Rezerwacja została usunięta", "id": reservation_id}
 
 @app.get("/health")
