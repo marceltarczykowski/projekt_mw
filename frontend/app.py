@@ -3,6 +3,8 @@ import requests
 import os
 
 BACKEND_URL = os.environ["BACKEND_URL"]
+uzytkownik = st.sidebar.text_input("Twój e-mail (zapisywany w historii zmian)")
+NAGLOWKI = {"X-User": uzytkownik} if uzytkownik else {}
 
 
 def widok_rezerwacji():
@@ -52,6 +54,7 @@ def widok_rezerwacji():
             r = requests.post(
                 f"{BACKEND_URL}/reservations",
                 json={"seat_id": seat["id"], "email": email},
+                headers={"X-User": email},
                 timeout=5,
             )
         except requests.exceptions.RequestException as e:
@@ -107,7 +110,7 @@ def widok_listy_rezerwacji():
 
     if st.button("Anuluj rezerwację"):
         try:
-            r = requests.delete(f"{BACKEND_URL}/reservations/{selected['id']}", timeout=5)
+            r = requests.delete(f"{BACKEND_URL}/reservations/{selected['id']}",headers=NAGLOWKI, timeout=5)
         except requests.exceptions.RequestException as e:
             st.error(f"Błąd połączenia: {e}")
             return
