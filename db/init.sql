@@ -17,6 +17,19 @@ CREATE TABLE IF NOT EXISTS reservations (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS reservation_history (
+    id SERIAL PRIMARY KEY,
+    reservation_id INT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('created', 'updated', 'deleted')),
+    changed_by TEXT NOT NULL,
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    old_data JSONB,
+    new_data JSONB
+);
+
+CREATE INDEX IF NOT EXISTS idx_reservation_history_reservation_id
+    ON reservation_history (reservation_id);
+
 INSERT INTO events (name) VALUES
     ('Koncert'),
     ('Seans filmowy');

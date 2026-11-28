@@ -2,11 +2,12 @@ import json
 import os
 import psycopg
 import redis
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, status, Header
 from prometheus_client import Counter
 from prometheus_fastapi_instrumentator import Instrumentator
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 app = FastAPI()
 
@@ -48,6 +49,19 @@ def clear_seats_cache():
 def get_conn():
     return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
 
+def zapisz_historie(conn, reservation_id, action, changed_by, old=None, new=None):
+    conn.execute(
+        "INSERT INTO reservation_history "
+        "(reservation_id, action, changed_by, old_data, new_data) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        (
+            reservation_id,
+            action,
+            changed_by,
+            Jsonb(old) if old is not None else None,
+            Jsonb(new) if new is not None else None,
+        ),
+    )
 
 @app.get("/events")
 def pokaz_wydarzenia():
@@ -95,7 +109,7 @@ def pokaz_rezerwacje():
         return conn.execute(query).fetchall()
 
 @app.post("/reservations", status_code=201)
-def stworz_rezerwacje(dane: dict):
+def stworz_rezerwacje(dane: dict, x_user: str = Header(default="anonymous")):
     if "seat_id" not in dane or "email" not in dane:
         raise HTTPException(status_code=400, detail="Brak wymaganych pól: seat_id oraz email")
 
@@ -128,7 +142,11 @@ def stworz_rezerwacje(dane: dict):
         except UniqueViolation:
             raise HTTPException(status_code=409, detail="To miejsce jest już zarezerwowane")
 
-    # po commicie, żeby nikt nie wczytał do cache starych danych
+        zapisz_historie(
+            conn, nowa["id"], "created", x_user,
+            new={"seat_id": nowa["seat_id"], "email": nowa["email"]},
+        )
+
     clear_seats_cache()
     RESERVATIONS_CREATED.inc()
     return nowa
@@ -153,22 +171,82 @@ def pobierz_id_rezerwacji(reservation_id: int):
         return rezerwacja
 
 @app.delete("/reservations/{reservation_id}")
-def usun_rezerwacje(reservation_id: int):
+def usun_rezerwacje(reservation_id: int, x_user: str = Header(default="anonymous")):
     with get_conn() as conn:
-        usuniete = conn.execute(
-            "DELETE FROM reservations WHERE id = %s",
-            (reservation_id,)
-        ).rowcount
+        usunieta = conn.execute(
+            "DELETE FROM reservations WHERE id = %s RETURNING id, seat_id, email",
+            (reservation_id,),
+        ).fetchone()
+        if usunieta is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Rezerwacja o podanym ID nie istnieje",
+            )
 
-    if usuniete == 0:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Rezerwacja o podanym ID nie istnieje"
+        zapisz_historie(
+            conn, reservation_id, "deleted", x_user,
+            old={"seat_id": usunieta["seat_id"], "email": usunieta["email"]},
         )
 
     clear_seats_cache()
     RESERVATIONS_DELETED.inc()
     return {"message": "Rezerwacja została usunięta", "id": reservation_id}
+
+@app.patch("/reservations/{reservation_id}")
+def zmien_rezerwacje(reservation_id: int, dane: dict, x_user: str = Header(default="anonymous")):
+    if not dane or not set(dane) <= {"seat_id", "email"}:
+        raise HTTPException(status_code=400, detail="Podaj seat_id i/lub email")
+
+    if "seat_id" in dane and not isinstance(dane["seat_id"], int):
+        raise HTTPException(status_code=400, detail="Pole seat_id musi być liczbą całkowitą")
+
+    if "email" in dane and (
+        not isinstance(dane["email"], str) or "@" not in dane["email"] or "." not in dane["email"]
+    ):
+        raise HTTPException(status_code=400, detail="Niepoprawny format adresu e-mail")
+
+    with get_conn() as conn:
+        stara = conn.execute(
+            "SELECT id, seat_id, email FROM reservations WHERE id = %s", (reservation_id,)
+        ).fetchone()
+        if stara is None:
+            raise HTTPException(status_code=404, detail="Rezerwacja o podanym ID nie istnieje")
+
+        nowe_miejsce = dane.get("seat_id", stara["seat_id"])
+        nowy_email = dane.get("email", stara["email"])
+
+        if not conn.execute("SELECT 1 FROM seats WHERE id = %s", (nowe_miejsce,)).fetchone():
+            raise HTTPException(status_code=404, detail="Miejsce o podanym ID nie istnieje")
+
+        try:
+            nowa = conn.execute(
+                "UPDATE reservations SET seat_id = %s, email = %s WHERE id = %s "
+                "RETURNING id, seat_id, email, created_at",
+                (nowe_miejsce, nowy_email, reservation_id),
+            ).fetchone()
+        except UniqueViolation:
+            raise HTTPException(status_code=409, detail="To miejsce jest już zarezerwowane")
+
+        zapisz_historie(
+            conn, reservation_id, "updated", x_user,
+            old={"seat_id": stara["seat_id"], "email": stara["email"]},
+            new={"seat_id": nowa["seat_id"], "email": nowa["email"]},
+        )
+
+    clear_seats_cache()
+    return nowa
+
+@app.get("/reservations/{reservation_id}/history")
+def historia_rezerwacji(reservation_id: int):
+    with get_conn() as conn:
+        wpisy = conn.execute(
+            "SELECT id, action, changed_by, changed_at, old_data, new_data "
+            "FROM reservation_history WHERE reservation_id = %s ORDER BY id",
+            (reservation_id,),
+        ).fetchall()
+    if not wpisy:
+        raise HTTPException(status_code=404, detail="Brak historii dla rezerwacji o podanym ID")
+    return wpisy
 
 @app.get("/health")
 def health():
