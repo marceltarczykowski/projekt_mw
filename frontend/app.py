@@ -122,9 +122,47 @@ def widok_listy_rezerwacji():
             st.error(r.json().get("detail", "Nie udało się usunąć rezerwacji"))
 
 
-strona = st.sidebar.radio("Nawigacja", ["Rezerwacja miejsc", "Lista rezerwacji"])
+
+AKCJE = {"created": "dodano", "updated": "zmieniono", "deleted": "usunięto"}
+
+
+def widok_historii():
+    st.title("Historia zmian rezerwacji")
+
+    numer = st.number_input("Numer rezerwacji", min_value=1, value=1, step=1)
+
+    try:
+        r = requests.get(f"{BACKEND_URL}/reservations/{int(numer)}/history", timeout=5)
+    except requests.exceptions.RequestException as e:
+        st.error(f"Błąd połączenia: {e}")
+        return
+
+    if r.status_code == 404:
+        st.info("Brak historii dla tej rezerwacji.")
+        return
+    if not r.ok:
+        st.error("Nie udało się pobrać historii.")
+        return
+
+    st.table([
+        {
+            "Kiedy": w["changed_at"],
+            "Kto": w["changed_by"],
+            "Akcja": AKCJE.get(w["action"], w["action"]),
+            "Przed": str(w["old_data"]) if w["old_data"] else "-",
+            "Po": str(w["new_data"]) if w["new_data"] else "-",
+        }
+        for w in r.json()
+    ])
+
+
+NAGLOWKI = {"X-User": uzytkownik} if uzytkownik else {}
+
+strona = st.sidebar.radio("Nawigacja", ["Rezerwacja miejsc", "Lista rezerwacji", "Historia zmian"])
 
 if strona == "Rezerwacja miejsc":
     widok_rezerwacji()
-else:
+elif strona == "Lista rezerwacji":
     widok_listy_rezerwacji()
+else:
+    widok_historii()
