@@ -59,8 +59,15 @@ Unikalność `reservations.seat_id` gwarantuje, że jedno miejsce ma najwyżej j
 
 ## Frontend
 
-Dwa widoki (menu boczne): rezerwacja miejsc (wybór wydarzenia, miejsca i e-mail)
-oraz lista rezerwacji z możliwością anulowania.
+Aplikacja ma trzy widoki, wybierane w menu bocznym:
+
+1. **Rezerwacja miejsc**: wybór wydarzenia, tabela miejsc ze statusem (wolne / zajęte),
+   wybór wolnego miejsca, e-mail i przycisk "Zarezerwuj".
+2. **Lista rezerwacji**: tabela wszystkich rezerwacji oraz anulowanie wybranej rezerwacji.
+3. **Historia zmian**: historia wybranej rezerwacji (kto, kiedy i co zmienił).
+
+W menu bocznym jest też pole "Twój e-mail", którego wartość frontend wysyła w nagłówku
+`X-User` przy usuwaniu rezerwacji
 
 ## API
 
@@ -74,6 +81,8 @@ oraz lista rezerwacji z możliwością anulowania.
 | GET | `/reservations/{reservation_id}` | jedna rezerwacja | 200, 404 |
 | POST | `/reservations` | utworzenie rezerwacji | 201, 400, 404, 409 |
 | DELETE | `/reservations/{reservation_id}` | usunięcie rezerwacji | 200, 404 |
+| PATCH | `/reservations/{reservation_id}` | zmiana e-maila i/lub miejsca | 200, 400, 404, 409 |
+| GET | `/reservations/{reservation_id}/history` | historia zmian rezerwacji | 200, 404 |
 
 ## Format danych (JSON)
 
@@ -191,6 +200,68 @@ Odpowiedź 404:
 {"detail": "Rezerwacja o podanym ID nie istnieje"}
 ```
 
+### PATCH /reservations/{reservation_id}
+
+Zmienia e-mail i/lub miejsce rezerwacji. Pola, których nie podasz, zostają bez zmian.
+
+Żądanie (przynajmniej jedno z pól):
+
+```json
+{"seat_id": 4, "email": "nowy@example.com"}
+```
+
+Opcjonalny nagłówek `X-User`.
+
+Odpowiedź 200:
+
+```json
+{
+  "id": 6,
+  "seat_id": 4,
+  "email": "nowy@example.com",
+  "created_at": "2026-12-04T21:00:00.123456+00:00"
+}
+```
+
+Błędy:
+
+| Kod | Kiedy |
+|---|---|
+| 400 | pusty obiekt, nieznane pole, `seat_id` nie jest liczbą, niepoprawny e-mail |
+| 404 | rezerwacja lub nowe miejsce nie istnieje |
+| 409 | nowe miejsce jest już zarezerwowane |
+
+### GET /reservations/{reservation_id}/history
+
+Odpowiedź 200 (wpisy od najstarszego):
+
+```json
+[
+  {
+    "id": 6,
+    "action": "created",
+    "changed_by": "jan@example.com",
+    "changed_at": "2026-12-04T21:00:00.123456+00:00",
+    "old_data": null,
+    "new_data": {"seat_id": 3, "email": "jan@example.com"}
+  },
+  {
+    "id": 7,
+    "action": "updated",
+    "changed_by": "admin",
+    "changed_at": "2026-12-04T21:05:00.654321+00:00",
+    "old_data": {"seat_id": 3, "email": "jan@example.com"},
+    "new_data": {"seat_id": 4, "email": "jan@example.com"}
+  }
+]
+```
+
+Odpowiedź 404, gdy dla podanego numeru nie ma żadnego wpisu:
+
+```json
+{"detail": "Brak historii dla rezerwacji o podanym ID"}
+```
+
 ### Inne błędy
 
 Gdy identyfikator w ścieżce nie jest liczbą (np. `/reservations/abc`) albo ciało
@@ -218,3 +289,8 @@ jest zapisywany w Redisie (klucz `seats:{event_id}`, TTL 60 s)
 
   1..50 | ForEach-Object { curl.exe -s localhost:8000/events/1/seats | Out-Null }
   
+
+## Wykorzystanie AI
+
+- dashboard Grafany
+- edycja README
