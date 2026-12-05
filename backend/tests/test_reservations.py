@@ -198,7 +198,6 @@ def test_delete_reservation_invalid_id(client):
     assert response.status_code == 422
 
 
-# --- PATCH /reservations/{reservation_id} ---
 
 
 def test_patch_reservation_email_only(client):
@@ -339,5 +338,64 @@ def test_patch_reservation_conflict(client):
 
 def test_patch_reservation_invalid_id(client):
     response = client.patch("/reservations/abc", json={"email": "nowy@example.com"})
+
+    assert response.status_code == 422
+
+
+
+def test_reservation_history_full_lifecycle(client):
+    event = client.get("/events").json()[0]
+    seats = client.get(f"/events/{event['id']}/seats").json()
+    seat_1, seat_2 = seats[0]["id"], seats[1]["id"]
+
+    created = client.post(
+        "/reservations",
+        json={"seat_id": seat_1, "email": "jan@example.com"},
+        headers={"X-User": "jan@example.com"},
+    ).json()
+    res_id = created["id"]
+
+    patch_resp = client.patch(
+        f"/reservations/{res_id}",
+        json={"seat_id": seat_2, "email": "nowy@example.com"},
+        headers={"X-User": "admin"},
+    )
+    assert patch_resp.status_code == 200
+    delete_resp = client.delete(f"/reservations/{res_id}")
+    assert delete_resp.status_code == 200
+
+    response = client.get(f"/reservations/{res_id}/history")
+
+    assert response.status_code == 200
+    entries = response.json()
+    assert len(entries) == 3
+    assert [e["action"] for e in entries] == ["created", "updated", "deleted"]
+    assert entries[0]["id"] < entries[1]["id"] < entries[2]["id"]
+
+    assert entries[0]["changed_by"] == "jan@example.com"
+    assert entries[0]["old_data"] is None
+    assert entries[0]["new_data"] == {"seat_id": seat_1, "email": "jan@example.com"}
+
+    assert entries[1]["changed_by"] == "admin"
+    assert entries[1]["old_data"] == {"seat_id": seat_1, "email": "jan@example.com"}
+    assert entries[1]["new_data"] == {"seat_id": seat_2, "email": "nowy@example.com"}
+
+    assert entries[2]["changed_by"] == "anonymous"
+    assert entries[2]["old_data"] == {"seat_id": seat_2, "email": "nowy@example.com"}
+    assert entries[2]["new_data"] is None
+
+    for entry in entries:
+        assert "changed_at" in entry
+
+
+def test_reservation_history_not_found(client):
+    response = client.get("/reservations/999999/history")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Brak historii dla rezerwacji o podanym ID"}
+
+
+def test_reservation_history_invalid_id(client):
+    response = client.get("/reservations/abc/history")
 
     assert response.status_code == 422

@@ -1,3 +1,5 @@
+import psycopg
+
 import main
 
 
@@ -55,3 +57,36 @@ def test_get_event_seats_uses_cache(client):
     assert second.status_code == 200
     assert second.json() == first.json()
     assert main.CACHE_HITS._value.get() == hits_before + 1
+
+
+
+def test_health_ok(client):
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_health_db_unavailable(client, monkeypatch):
+    def broken_conn():
+        raise psycopg.OperationalError("connection failed")
+
+    monkeypatch.setattr(main, "get_conn", broken_conn)
+
+    response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Database unavailable"}
+
+
+
+
+def test_get_metrics(client):
+    response = client.get("/metrics")
+
+    assert response.status_code == 200
+    body = response.text
+    assert "reservations_created_total" in body
+    assert "reservations_deleted_total" in body
+    assert "seats_cache_hits_total" in body
+    assert "seats_cache_misses_total" in body

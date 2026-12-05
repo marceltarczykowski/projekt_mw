@@ -288,9 +288,24 @@ jest zapisywany w Redisie (klucz `seats:{event_id}`, TTL 60 s)
   "Rezerwacje - monitoring" 
 
   1..50 | ForEach-Object { curl.exe -s localhost:8000/events/1/seats | Out-Null }
-  
+
+Automatyczne testy endpointów backendu  znajdują się w katalogu backend/tests/:
+
+- `backend/tests/test_events.py` – `GET /events`, `GET /events/{event_id}/seats` (200, 404, 422 i cache), `GET /health` (200, 503), `GET /metrics`
+- `backend/tests/test_reservations.py` – `GET`, `POST`, `PATCH`, `DELETE` dla `/reservations` (wszystkie przypadki poprawne i błędów: 400, 404, 409, 422) oraz `GET /reservations/{reservation_id}/history` (weryfikacja zapisu historii zmian z nagłówkiem `X-User`)
+
+Każdy test działa na prawdziwej bazie PostgreSQL wewnątrz transakcji wycofywanej (`ROLLBACK`) po zakończeniu testu, więc testy nie modyfikują istniejących danych aplikacji.
+
+Uruchomienie testów jedną komendą:
+
+docker compose run --rm --build backend pytest -v
+
+Jeśli stos jest już uruchomiony (`docker compose up --build -d`), testy można też wywołać w działającym kontenerze:
+
+docker compose exec backend pytest -v
 
 ## Wykorzystanie AI
 
 - dashboard Grafany
 - edycja README
+- pokrycie testów
