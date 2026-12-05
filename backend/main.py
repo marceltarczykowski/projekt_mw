@@ -1,8 +1,9 @@
 import json
 import os
+import socket
 import psycopg
 import redis
-from fastapi import FastAPI, HTTPException, status, Header
+from fastapi import FastAPI, HTTPException, Request, status, Header
 from prometheus_client import Counter
 from prometheus_fastapi_instrumentator import Instrumentator
 from psycopg.errors import UniqueViolation
@@ -10,6 +11,14 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 app = FastAPI()
+INSTANCE_ID = socket.gethostname()
+
+
+@app.middleware("http")
+async def dodaj_naglowek_instancji(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Backend-Instance"] = INSTANCE_ID
+    return response
 
 #metryki Prometheus wystawia GET /metrics 
 Instrumentator(excluded_handlers=["/metrics", "/health"]).instrument(app).expose(app)

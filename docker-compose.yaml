@@ -37,10 +37,27 @@ services:
     networks:
       - backend_net
       - app_net
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nginx:
+    image: nginx:alpine
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - app_net
     ports:
       - "8000:8000"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/health"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -48,9 +65,9 @@ services:
   frontend:
     build: ./frontend
     environment:
-      BACKEND_URL: http://backend:8000
+      BACKEND_URL: http://nginx:8000
     depends_on:
-      backend:
+      nginx:
         condition: service_healthy
     networks:
       - app_net

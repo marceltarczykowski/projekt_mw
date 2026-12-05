@@ -47,8 +47,22 @@
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "refId": "A", "expr": "reservations_created_total", "legendFormat": "utworzone" },
-        { "refId": "B", "expr": "reservations_deleted_total", "legendFormat": "usunięte" }
+        { "refId": "A", "expr": "sum(reservations_created_total)", "legendFormat": "utworzone" },
+        { "refId": "B", "expr": "sum(reservations_deleted_total)", "legendFormat": "usunięte" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Zapytania na sekundę wg instancji backendu",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (rate(http_requests_total[1m]))",
+          "legendFormat": "{{instance}}"
+        }
       ]
     }
   ]

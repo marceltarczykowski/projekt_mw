@@ -2,14 +2,15 @@
 
 Aplikacja do rezerwacji miejsc na wydarzenia (koncert, seans filmowy). Użytkownik wybiera
 wydarzenie, wolne miejsce i podaje e-mail, a rezerwacja jest zapisywana w bazie danych.
-Moduły bonusowe: cache (Redis) oraz monitoring (Prometheus + Grafana).
+Moduły bonusowe: cache (Redis), monitoring (Prometheus + Grafana) oraz skalowanie (Nginx).
 
 ## Architektura
 
 | Kontener | Obraz / technologia | Port na hoście | Rola |
 |---|---|---|---|
-| `frontend` | własny obraz (Streamlit) | 8501 | interfejs, komunikuje się wyłącznie z API backendu |
-| `backend` | własny obraz (FastAPI, uvicorn) | 8000 | API (HTTP + JSON), jedyny kontener łączący się z bazą |
+| `frontend` | własny obraz (Streamlit) | 8501 | interfejs, komunikuje się z API przez `nginx` |
+| `nginx` | `nginx:alpine` | 8000 | reverse proxy / load balancer rozdzielający ruch między repliki backendu |
+| `backend` | własny obraz (FastAPI, uvicorn) | brak | bezstanowe API (HTTP + JSON), jedyny kontener łączący się z bazą |
 | `db` | `postgres:16-alpine` | brak | baza danych, dostępna tylko w sieci Compose |
 | `redis` | `redis:7-alpine` | brak | cache listy miejsc |
 | `prometheus` | `prom/prometheus` | 9090 | zbieranie metryk z backendu |
@@ -18,7 +19,7 @@ Moduły bonusowe: cache (Redis) oraz monitoring (Prometheus + Grafana).
 Kolejność startu pilnują healthchecki (`depends_on` z `condition: service_healthy`).
 Komunikacja odbywa się przez dwie jawnie zdefiniowane sieci Docker (`bridge`):
 - `backend_net` – `db`, `redis`, `backend` (baza i cache są odizolowane od reszty kontenerów),
-- `app_net` – `backend`, `frontend`, `prometheus`, `grafana`.
+- `app_net` – `nginx`, `backend`, `frontend`, `prometheus`, `grafana`.
 
 ## Uruchomienie
 
@@ -296,6 +297,35 @@ jest zapisywany w Redisie (klucz `seats:{event_id}`, TTL 60 s)
   "Rezerwacje - monitoring" 
 
   1..50 | ForEach-Object { curl.exe -s localhost:8000/events/1/seats | Out-Null }
+
+## Moduł bonusowy: skalowanie (Nginx)
+
+- backend jest bezstanowy (stan w PostgreSQL, wspólny cache w Redisie) i do każdej odpowiedzi
+  dodaje nagłówek `X-Backend-Instance` z identyfikatorem kontenera (hostname)
+- ruch do API przechodzi przez reverse proxy `nginx` (`nginx/nginx.conf`), który korzysta
+  z DNS Dockera (`127.0.0.11`) i rozdziela zapytania między wszystkie uruchomione repliki backendu
+- Prometheus używa `dns_sd_configs`, dzięki czemu automatycznie odkrywa i zbiera metryki z każdej
+  repliki osobno, a dashboard Grafany pokazuje wykres „Zapytania na sekundę wg instancji backendu”
+
+Uruchomienie z 3 replikami backendu:
+
+```
+docker compose up --build --scale backend=3 -d
+```
+
+Test obciążeniowy (wysyła 300 równoległych zapytań przez Nginx i wypisuje rozkład po instancjach):
+
+```
+py scripts/load_test.py
+```
+
+Dowód rozkładu ruchu:
+
+- podsumowanie skryptu `scripts/load_test.py` (rozkład wg `X-Backend-Instance`)
+- logi Nginx (`docker compose logs nginx` – różne adresy `upstream=...`) oraz logi replik (`docker compose logs backend`)
+- Prometheus (`http://localhost:9090/targets` – 3 osobne instancje backendu) i Grafana (`http://localhost:3000` – panel „Zapytania na sekundę wg instancji backendu”)
+
+## Testy
 
 Automatyczne testy endpointów backendu  znajdują się w katalogu backend/tests/:
 
