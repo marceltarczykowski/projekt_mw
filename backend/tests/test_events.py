@@ -1,3 +1,6 @@
+import main
+
+
 def test_get_events(client):
     response = client.get("/events")
 
@@ -9,3 +12,46 @@ def test_get_events(client):
         assert isinstance(event["id"], int)
         assert isinstance(event["name"], str)
 
+
+def test_get_event_seats(client):
+    event_id = client.get("/events").json()[0]["id"]
+
+    response = client.get(f"/events/{event_id}/seats")
+
+    assert response.status_code == 200
+    seats = response.json()
+    assert len(seats) == 10
+    assert [s["label"] for s in seats] == [
+        "A1", "A2", "A3", "A4", "A5",
+        "B1", "B2", "B3", "B4", "B5",
+    ]
+    assert all(isinstance(s["id"], int) and s["reserved"] is False for s in seats)
+
+
+def test_get_event_seats_not_found(client):
+    response = client.get("/events/999999/seats")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Event not found"}
+
+
+def test_get_event_seats_invalid_id(client):
+    response = client.get("/events/abc/seats")
+
+    assert response.status_code == 422
+
+
+def test_get_event_seats_uses_cache(client):
+    event_id = client.get("/events").json()[0]["id"]
+    hits_before = main.CACHE_HITS._value.get()
+    misses_before = main.CACHE_MISSES._value.get()
+
+    first = client.get(f"/events/{event_id}/seats")
+    assert first.status_code == 200
+    assert main.CACHE_MISSES._value.get() == misses_before + 1
+    assert f"seats:{event_id}" in main.cache.store
+
+    second = client.get(f"/events/{event_id}/seats")
+    assert second.status_code == 200
+    assert second.json() == first.json()
+    assert main.CACHE_HITS._value.get() == hits_before + 1
