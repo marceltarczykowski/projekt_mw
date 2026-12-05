@@ -119,7 +119,6 @@ def test_post_reservation_conflict(client):
     assert second.json() == {"detail": "To miejsce jest już zarezerwowane"}
 
 
-# --- GET /reservations/{reservation_id} ---
 
 
 def test_get_reservation_by_id_success(client):
@@ -150,5 +149,53 @@ def test_get_reservation_by_id_not_found(client):
 
 def test_get_reservation_by_id_invalid_id(client):
     response = client.get("/reservations/abc")
+
+    assert response.status_code == 422
+
+
+# --- DELETE /reservations/{reservation_id} ---
+
+
+def test_delete_reservation_success(client):
+    event = client.get("/events").json()[0]
+    seat = client.get(f"/events/{event['id']}/seats").json()[0]
+    created = client.post(
+        "/reservations",
+        json={"seat_id": seat["id"], "email": "jan@example.com"},
+    ).json()
+
+    response = client.delete(
+        f"/reservations/{created['id']}",
+        headers={"X-User": "admin@example.com"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "message": "Rezerwacja została usunięta",
+        "id": created["id"],
+    }
+    assert client.get(f"/reservations/{created['id']}").status_code == 404
+
+    updated_seats = client.get(f"/events/{event['id']}/seats").json()
+    seat_map = {s["id"]: s["reserved"] for s in updated_seats}
+    assert seat_map[seat["id"]] is False
+
+    # Zwolnione miejsce można ponownie zarezerwować
+    rebook = client.post(
+        "/reservations",
+        json={"seat_id": seat["id"], "email": "inny@example.com"},
+    )
+    assert rebook.status_code == 201
+
+
+def test_delete_reservation_not_found(client):
+    response = client.delete("/reservations/999999")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Rezerwacja o podanym ID nie istnieje"}
+
+
+def test_delete_reservation_invalid_id(client):
+    response = client.delete("/reservations/abc")
 
     assert response.status_code == 422
