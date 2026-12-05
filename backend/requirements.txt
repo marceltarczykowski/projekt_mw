@@ -3,3 +3,5 @@ uvicorn
 psycopg[binary]
 redis
 prometheus-fastapi-instrumentator
+pytest
+httpx2
