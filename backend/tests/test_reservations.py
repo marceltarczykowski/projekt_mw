@@ -39,10 +39,6 @@ def test_get_reservations_returns_list(client):
     assert items[1]["label"] == seats[1]["label"]
     assert items[0]["id"] < items[1]["id"]
 
-
-# --- POST /reservations ---
-
-
 def test_post_reservation_success(client):
     event = client.get("/events").json()[0]
     seats = client.get(f"/events/{event['id']}/seats").json()
@@ -121,3 +117,38 @@ def test_post_reservation_conflict(client):
 
     assert second.status_code == 409
     assert second.json() == {"detail": "To miejsce jest już zarezerwowane"}
+
+
+# --- GET /reservations/{reservation_id} ---
+
+
+def test_get_reservation_by_id_success(client):
+    event = client.get("/events").json()[0]
+    seat = client.get(f"/events/{event['id']}/seats").json()[0]
+    created = client.post(
+        "/reservations",
+        json={"seat_id": seat["id"], "email": "anna@example.com"},
+    ).json()
+
+    response = client.get(f"/reservations/{created['id']}")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["id"] == created["id"]
+    assert body["email"] == "anna@example.com"
+    assert body["label"] == seat["label"]
+    assert body["name"] == event["name"]
+    assert "created_at" in body
+
+
+def test_get_reservation_by_id_not_found(client):
+    response = client.get("/reservations/999999")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Rezerwacja o podanym ID nie istnieje"}
+
+
+def test_get_reservation_by_id_invalid_id(client):
+    response = client.get("/reservations/abc")
+
+    assert response.status_code == 422
