@@ -16,31 +16,39 @@ Moduły bonusowe: cache (Redis) oraz monitoring (Prometheus + Grafana).
 | `grafana` | `grafana/grafana` | 3000 | dashboard z metrykami |
 
 Kolejność startu pilnują healthchecki (`depends_on` z `condition: service_healthy`).
+Komunikacja odbywa się przez dwie jawnie zdefiniowane sieci Docker (`bridge`):
+- `backend_net` – `db`, `redis`, `backend` (baza i cache są odizolowane od reszty kontenerów),
+- `app_net` – `backend`, `frontend`, `prometheus`, `grafana`.
 
 ## Uruchomienie
 
+Po sklonowaniu repozytorium wystarczy jedna komenda (bez ręcznych kroków):
+
 ```
-cp .env.example .env
 docker compose up --build
 ```
 
 - Aplikacja: http://localhost:8501
 - Dokumentacja API: http://localhost:8000/docs
 - Prometheus: http://localhost:9090
-- Grafana: http://localhost:3000 (login i hasło z `.env`)
+- Grafana: http://localhost:3000 (domyślnie `admin` / `changeme` lub dane z `.env`)
 
 Zatrzymanie: `docker compose down` (z `-v` usuwa też dane). Po zmianie `db/init.sql`
 trzeba użyć `docker compose down -v`, bo skrypt wykonuje się tylko na pustym wolumenie.
 
 ## Konfiguracja
 
-Konfiguracja jest w zmiennych środowiskowych (plik `.env`, wzór w `.env.example`).
-Plik `.env` nie jest w repozytorium.
+Domyślne wartości zmiennych są ustawione w `docker-compose.yaml`, dzięki czemu projekt
+uruchamia się od razu z czystego klonu. Własne wartości można opcjonalnie nadpisać
+w pliku `.env` (wzór w `.env.example`, plik `.env` nie jest w repozytorium).
 
-| Zmienna | Opis |
-|---|---|
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | dostęp do bazy |
-| `GRAFANA_USER`, `GRAFANA_PASSWORD` | administrator Grafany |
+| Zmienna | Domyślna wartość | Opis |
+|---|---|---|
+| `POSTGRES_USER` | `postgres` | użytkownik bazy |
+| `POSTGRES_PASSWORD` | `changeme` | hasło do bazy |
+| `POSTGRES_DB` | `rezerwacje` | nazwa bazy |
+| `GRAFANA_USER` | `admin` | login administratora Grafany |
+| `GRAFANA_PASSWORD` | `changeme` | hasło administratora Grafany |
 
 `DATABASE_URL`, `REDIS_HOST` (backend) i `BACKEND_URL` (frontend) ustawia `docker-compose.yaml`.
 
