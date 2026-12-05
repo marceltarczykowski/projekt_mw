@@ -153,9 +153,6 @@ def test_get_reservation_by_id_invalid_id(client):
     assert response.status_code == 422
 
 
-# --- DELETE /reservations/{reservation_id} ---
-
-
 def test_delete_reservation_success(client):
     event = client.get("/events").json()[0]
     seat = client.get(f"/events/{event['id']}/seats").json()[0]
@@ -197,5 +194,150 @@ def test_delete_reservation_not_found(client):
 
 def test_delete_reservation_invalid_id(client):
     response = client.delete("/reservations/abc")
+
+    assert response.status_code == 422
+
+
+# --- PATCH /reservations/{reservation_id} ---
+
+
+def test_patch_reservation_email_only(client):
+    event = client.get("/events").json()[0]
+    seat = client.get(f"/events/{event['id']}/seats").json()[0]
+    created = client.post(
+        "/reservations",
+        json={"seat_id": seat["id"], "email": "stary@example.com"},
+    ).json()
+
+    response = client.patch(
+        f"/reservations/{created['id']}",
+        json={"email": "nowy@example.com"},
+        headers={"X-User": "admin@example.com"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["id"] == created["id"]
+    assert body["seat_id"] == seat["id"]
+    assert body["email"] == "nowy@example.com"
+
+
+def test_patch_reservation_seat_only(client):
+    event = client.get("/events").json()[0]
+    seats = client.get(f"/events/{event['id']}/seats").json()
+    seat_1, seat_2 = seats[0]["id"], seats[1]["id"]
+    created = client.post(
+        "/reservations",
+        json={"seat_id": seat_1, "email": "jan@example.com"},
+    ).json()
+
+    response = client.patch(
+        f"/reservations/{created['id']}",
+        json={"seat_id": seat_2},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["seat_id"] == seat_2
+    assert body["email"] == "jan@example.com"
+
+    seat_map = {s["id"]: s["reserved"] for s in client.get(f"/events/{event['id']}/seats").json()}
+    assert seat_map[seat_1] is False
+    assert seat_map[seat_2] is True
+
+
+def test_patch_reservation_both_fields(client):
+    event = client.get("/events").json()[0]
+    seats = client.get(f"/events/{event['id']}/seats").json()
+    seat_1, seat_2 = seats[0]["id"], seats[1]["id"]
+    created = client.post(
+        "/reservations",
+        json={"seat_id": seat_1, "email": "stary@example.com"},
+    ).json()
+
+    response = client.patch(
+        f"/reservations/{created['id']}",
+        json={"seat_id": seat_2, "email": "nowy@example.com"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["seat_id"] == seat_2
+    assert body["email"] == "nowy@example.com"
+
+
+@pytest.mark.parametrize(
+    "payload, expected_detail",
+    [
+        ({}, "Podaj seat_id i/lub email"),
+        ({"nieznane_pole": 123}, "Podaj seat_id i/lub email"),
+        ({"email": "ok@example.com", "extra": "x"}, "Podaj seat_id i/lub email"),
+        ({"seat_id": "abc"}, "Pole seat_id musi być liczbą całkowitą"),
+        ({"seat_id": 2.5}, "Pole seat_id musi być liczbą całkowitą"),
+        ({"seat_id": None}, "Pole seat_id musi być liczbą całkowitą"),
+        ({"email": "zly-email"}, "Niepoprawny format adresu e-mail"),
+        ({"email": "bez@kropki"}, "Niepoprawny format adresu e-mail"),
+        ({"email": 999}, "Niepoprawny format adresu e-mail"),
+    ],
+)
+def test_patch_reservation_validation_errors(client, payload, expected_detail):
+    event = client.get("/events").json()[0]
+    seat = client.get(f"/events/{event['id']}/seats").json()[0]
+    created = client.post(
+        "/reservations",
+        json={"seat_id": seat["id"], "email": "jan@example.com"},
+    ).json()
+
+    response = client.patch(f"/reservations/{created['id']}", json=payload)
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": expected_detail}
+
+
+def test_patch_reservation_not_found(client):
+    response = client.patch("/reservations/999999", json={"email": "nowy@example.com"})
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Rezerwacja o podanym ID nie istnieje"}
+
+
+def test_patch_reservation_new_seat_not_found(client):
+    event = client.get("/events").json()[0]
+    seat = client.get(f"/events/{event['id']}/seats").json()[0]
+    created = client.post(
+        "/reservations",
+        json={"seat_id": seat["id"], "email": "jan@example.com"},
+    ).json()
+
+    response = client.patch(f"/reservations/{created['id']}", json={"seat_id": 999999})
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Miejsce o podanym ID nie istnieje"}
+
+
+def test_patch_reservation_conflict(client):
+    event = client.get("/events").json()[0]
+    seats = client.get(f"/events/{event['id']}/seats").json()
+    seat_1, seat_2 = seats[0]["id"], seats[1]["id"]
+
+    client.post("/reservations", json={"seat_id": seat_1, "email": "pierwszy@example.com"})
+    res_2 = client.post(
+        "/reservations",
+        json={"seat_id": seat_2, "email": "drugi@example.com"},
+    ).json()
+
+    response = client.patch(f"/reservations/{res_2['id']}", json={"seat_id": seat_1})
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "To miejsce jest już zarezerwowane"}
+
+    # Oryginalna rezerwacja pozostaje bez zmian
+    unchanged = client.get(f"/reservations/{res_2['id']}").json()
+    assert unchanged["label"] == seats[1]["label"]
+    assert unchanged["email"] == "drugi@example.com"
+
+
+def test_patch_reservation_invalid_id(client):
+    response = client.patch("/reservations/abc", json={"email": "nowy@example.com"})
 
     assert response.status_code == 422
