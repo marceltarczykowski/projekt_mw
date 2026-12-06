@@ -37,6 +37,7 @@ def client(monkeypatch):
     try:
         conn.execute("DELETE FROM reservations")
         conn.execute("DELETE FROM reservation_history")
+        conn.execute("DELETE FROM alerts")
 
         @contextmanager
         def _get_test_conn():

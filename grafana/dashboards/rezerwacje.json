@@ -64,6 +64,20 @@
           "legendFormat": "{{instance}}"
         }
       ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Alerty (detekcja anomalii)",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (rule) (alerts_triggered_total)",
+          "legendFormat": "{{rule}}"
+        }
+      ]
     }
   ]
 }

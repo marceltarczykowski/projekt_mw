@@ -25,7 +25,7 @@ def widok_rezerwacji():
         st.info("Brak dostępnych wydarzeń.")
         st.stop()
 
-    st.table(events)
+    st.dataframe(events)
     event = st.selectbox("Wydarzenie", events, format_func=lambda e: e["name"])
 
     try:
@@ -36,7 +36,7 @@ def widok_rezerwacji():
         st.error(f"Nie udało się pobrać listy miejsc.\nSzczegóły: {e}")
         st.stop()
 
-    st.table([
+    st.dataframe([
         {"Miejsce": s["label"], "Status": "zajęte" if s["reserved"] else "wolne"}
         for s in seats
     ])
@@ -90,7 +90,7 @@ def widok_listy_rezerwacji():
         st.info("Brak aktywnych rezerwacji.")
         return
 
-    st.table([
+    st.dataframe([
         {
             "ID": r["id"],
             "Wydarzenie": r["name"],
@@ -144,7 +144,7 @@ def widok_historii():
         st.error("Nie udało się pobrać historii.")
         return
 
-    st.table([
+    st.dataframe([
         {
             "Kiedy": w["changed_at"],
             "Kto": w["changed_by"],
@@ -156,13 +156,52 @@ def widok_historii():
     ])
 
 
+REGULY = {
+    "too_many_reservations": "Masowe rezerwacje",
+    "high_occupancy": "Wysokie obłożenie",
+}
+
+
+def widok_alertow():
+    st.title("Alerty i detekcja anomalii")
+
+    try:
+        r = requests.get(f"{BACKEND_URL}/alerts", timeout=5)
+        r.raise_for_status()
+        alerts = r.json()
+    except requests.exceptions.RequestException as e:
+        st.error(f"Nie udało się pobrać alertów.\nSzczegóły: {e}")
+        return
+
+    if not alerts:
+        st.info("Brak zarejestrowanych alertów.")
+        return
+
+    st.warning(f"Liczba wykrytych alertów: {len(alerts)}")
+    st.dataframe([
+        {
+            "ID": a["id"],
+            "Kiedy": a["created_at"],
+            "Reguła": REGULY.get(a["rule"], a["rule"]),
+            "E-mail": a["email"],
+            "Opis": a["message"],
+        }
+        for a in alerts
+    ])
+
+
 NAGLOWKI = {"X-User": uzytkownik} if uzytkownik else {}
 
-strona = st.sidebar.radio("Nawigacja", ["Rezerwacja miejsc", "Lista rezerwacji", "Historia zmian"])
+strona = st.sidebar.radio(
+    "Nawigacja",
+    ["Rezerwacja miejsc", "Lista rezerwacji", "Historia zmian", "Alerty"],
+)
 
 if strona == "Rezerwacja miejsc":
     widok_rezerwacji()
 elif strona == "Lista rezerwacji":
     widok_listy_rezerwacji()
-else:
+elif strona == "Historia zmian":
     widok_historii()
+else:
+    widok_alertow()

@@ -8,8 +8,8 @@ def test_get_events(client):
 
     assert response.status_code == 200
     events = response.json()
-    assert len(events) == 2
-    assert {e["name"] for e in events} == {"Koncert", "Seans filmowy"}
+    assert len(events) == 3
+    assert {e["name"] for e in events} == {"Koncert", "Seans filmowy", "Spektakl teatralny"}
     for event in events:
         assert isinstance(event["id"], int)
         assert isinstance(event["name"], str)
@@ -22,10 +22,9 @@ def test_get_event_seats(client):
 
     assert response.status_code == 200
     seats = response.json()
-    assert len(seats) == 10
+    assert len(seats) == 33
     assert [s["label"] for s in seats] == [
-        "A1", "A2", "A3", "A4", "A5",
-        "B1", "B2", "B3", "B4", "B5",
+        f"{row}{num}" for row in ("A", "B", "C") for num in range(1, 12)
     ]
     assert all(isinstance(s["id"], int) and s["reserved"] is False for s in seats)
 
@@ -90,3 +89,4 @@ def test_get_metrics(client):
     assert "reservations_deleted_total" in body
     assert "seats_cache_hits_total" in body
     assert "seats_cache_misses_total" in body
+    assert "alerts_triggered_total" in body

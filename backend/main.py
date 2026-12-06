@@ -27,6 +27,14 @@ RESERVATIONS_CREATED = Counter("reservations_created", "Liczba utworzonych rezer
 RESERVATIONS_DELETED = Counter("reservations_deleted", "Liczba usuniętych rezerwacji")
 CACHE_HITS = Counter("seats_cache_hits", "Trafienia w cache miejsc")
 CACHE_MISSES = Counter("seats_cache_misses", "Pudła w cache miejsc")
+ALERTS_TRIGGERED = Counter("alerts_triggered", "Liczba wygenerowanych alertów", ["rule"])
+ALERTS_TRIGGERED.labels(rule="too_many_reservations")
+ALERTS_TRIGGERED.labels(rule="high_occupancy")
+
+# progi detekcji anomalii
+ALERT_MAX_RESERVATIONS = 3
+ALERT_WINDOW_SECONDS = 60
+ALERT_OCCUPANCY_PERCENT = 80
 
 #cache (Redis)
 cache = redis.Redis(host=os.environ["REDIS_HOST"], port=6379, decode_responses=True)
@@ -71,6 +79,55 @@ def zapisz_historie(conn, reservation_id, action, changed_by, old=None, new=None
             Jsonb(new) if new is not None else None,
         ),
     )
+
+
+def sprawdz_alerty(conn, seat_id, email):
+    wyzwolone = []
+
+    liczba = conn.execute(
+        "SELECT COUNT(*) AS cnt FROM reservation_history "
+        "WHERE action = 'created' AND new_data->>'email' = %s "
+        "AND changed_at >= now() - make_interval(secs => %s)",
+        (email, ALERT_WINDOW_SECONDS),
+    ).fetchone()["cnt"]
+    if liczba >= ALERT_MAX_RESERVATIONS:
+        msg = (
+            f"Wykryto {liczba} rezerwacji dla {email} w ciągu ostatnich "
+            f"{ALERT_WINDOW_SECONDS} s (próg: {ALERT_MAX_RESERVATIONS})"
+        )
+        conn.execute(
+            "INSERT INTO alerts (rule, email, message) VALUES (%s, %s, %s)",
+            ("too_many_reservations", email, msg),
+        )
+        wyzwolone.append("too_many_reservations")
+
+    stan = conn.execute(
+        """
+        SELECT e.name AS event_name,
+               COUNT(s.id) AS total,
+               COUNT(r.id) AS reserved
+        FROM seats s
+        JOIN events e ON e.id = s.event_id
+        LEFT JOIN reservations r ON r.seat_id = s.id
+        WHERE s.event_id = (SELECT event_id FROM seats WHERE id = %s)
+        GROUP BY e.id, e.name
+        """,
+        (seat_id,),
+    ).fetchone()
+    if stan and stan["total"] > 0:
+        procent = int(stan["reserved"] * 100 / stan["total"])
+        if procent >= ALERT_OCCUPANCY_PERCENT:
+            msg = (
+                f"Wydarzenie '{stan['event_name']}' osiągnęło {procent}% "
+                f"obłożenia ({stan['reserved']}/{stan['total']} miejsc)"
+            )
+            conn.execute(
+                "INSERT INTO alerts (rule, email, message) VALUES (%s, %s, %s)",
+                ("high_occupancy", email, msg),
+            )
+            wyzwolone.append("high_occupancy")
+
+    return wyzwolone
 
 @app.get("/events")
 def pokaz_wydarzenia():
@@ -155,9 +212,12 @@ def stworz_rezerwacje(dane: dict, x_user: str = Header(default="anonymous")):
             conn, nowa["id"], "created", x_user,
             new={"seat_id": nowa["seat_id"], "email": nowa["email"]},
         )
+        alerty = sprawdz_alerty(conn, seat_id, email)
 
     clear_seats_cache()
     RESERVATIONS_CREATED.inc()
+    for rule in alerty:
+        ALERTS_TRIGGERED.labels(rule=rule).inc()
     return nowa
 
 
@@ -256,6 +316,18 @@ def historia_rezerwacji(reservation_id: int):
     if not wpisy:
         raise HTTPException(status_code=404, detail="Brak historii dla rezerwacji o podanym ID")
     return wpisy
+
+@app.get("/alerts")
+def pokaz_alerty(limit: int = 50):
+    if limit < 1 or limit > 500:
+        raise HTTPException(status_code=400, detail="Parametr limit musi być z zakresu 1-500")
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT id, rule, email, message, created_at "
+            "FROM alerts ORDER BY id DESC LIMIT %s",
+            (limit,),
+        ).fetchall()
+
 
 @app.get("/health")
 def health():

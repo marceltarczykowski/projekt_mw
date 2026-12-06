@@ -30,13 +30,25 @@ CREATE TABLE IF NOT EXISTS reservation_history (
 CREATE INDEX IF NOT EXISTS idx_reservation_history_reservation_id
     ON reservation_history (reservation_id);
 
+CREATE TABLE IF NOT EXISTS alerts (
+    id SERIAL PRIMARY KEY,
+    rule TEXT NOT NULL,
+    email TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_alerts_created_at
+    ON alerts (created_at DESC);
+
 INSERT INTO events (name) VALUES
     ('Koncert'),
-    ('Seans filmowy');
+    ('Seans filmowy'),
+    ('Spektakl teatralny');
 
 INSERT INTO seats (event_id, label)
 SELECT e.id, r.row_letter || n.num
 FROM events e
-CROSS JOIN (VALUES ('A'), ('B')) AS r(row_letter)
-CROSS JOIN generate_series(1, 5) AS n(num)
+CROSS JOIN (VALUES ('A'), ('B'), ('C')) AS r(row_letter)
+CROSS JOIN generate_series(1, 11) AS n(num)
 ORDER BY e.id, r.row_letter, n.num;

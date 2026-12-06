@@ -1,8 +1,8 @@
 # Rezerwacja miejsc
 
-Aplikacja do rezerwacji miejsc na wydarzenia (koncert, seans filmowy). Użytkownik wybiera
+Aplikacja do rezerwacji miejsc na wydarzenia (koncert, seans filmowy, spektakl teatralny). Użytkownik wybiera
 wydarzenie, wolne miejsce i podaje e-mail, a rezerwacja jest zapisywana w bazie danych.
-Moduły bonusowe: cache (Redis), monitoring (Prometheus + Grafana) oraz skalowanie (Nginx).
+Moduły bonusowe: cache (Redis), monitoring (Prometheus + Grafana), skalowanie (Nginx) oraz alerty / detekcja anomalii.
 
 ## Architektura
 
@@ -63,17 +63,20 @@ publikowany. Schemat i dane startowe tworzy `db/init.sql` (przy pierwszym starci
 | `events` | `id`, `name` |
 | `seats` | `id`, `event_id` (-> `events`), `label` |
 | `reservations` | `id`, `seat_id` (-> `seats`, unikalne), `email`, `created_at` |
+| `reservation_history` | `id`, `reservation_id`, `action`, `changed_by`, `changed_at`, `old_data`, `new_data` |
+| `alerts` | `id`, `rule`, `email`, `message`, `created_at` |
 
 Unikalność `reservations.seat_id` gwarantuje, że jedno miejsce ma najwyżej jedną rezerwację.
 
 ## Frontend
 
-Aplikacja ma trzy widoki, wybierane w menu bocznym:
+Aplikacja ma cztery widoki, wybierane w menu bocznym:
 
 1. **Rezerwacja miejsc**: wybór wydarzenia, tabela miejsc ze statusem (wolne / zajęte),
    wybór wolnego miejsca, e-mail i przycisk "Zarezerwuj".
 2. **Lista rezerwacji**: tabela wszystkich rezerwacji oraz anulowanie wybranej rezerwacji.
 3. **Historia zmian**: historia wybranej rezerwacji (kto, kiedy i co zmienił).
+4. **Alerty**: tabela wykrytych anomalii (reguła, e-mail, czas, opis).
 
 W menu bocznym jest też pole "Twój e-mail", którego wartość frontend wysyła w nagłówku
 `X-User` przy usuwaniu rezerwacji
@@ -92,6 +95,7 @@ W menu bocznym jest też pole "Twój e-mail", którego wartość frontend wysył
 | DELETE | `/reservations/{reservation_id}` | usunięcie rezerwacji | 200, 404 |
 | PATCH | `/reservations/{reservation_id}` | zmiana e-maila i/lub miejsca | 200, 400, 404, 409 |
 | GET | `/reservations/{reservation_id}/history` | historia zmian rezerwacji | 200, 404 |
+| GET | `/alerts` | lista wykrytych alertów (`?limit=50`) | 200, 400 |
 
 ## Format danych (JSON)
 
@@ -118,7 +122,8 @@ Odpowiedź 200:
 ```json
 [
   {"id": 1, "name": "Koncert"},
-  {"id": 2, "name": "Seans filmowy"}
+  {"id": 2, "name": "Seans filmowy"},
+  {"id": 3, "name": "Spektakl teatralny"}
 ]
 ```
 
@@ -309,15 +314,12 @@ jest zapisywany w Redisie (klucz `seats:{event_id}`, TTL 60 s)
 
 Uruchomienie z 3 replikami backendu:
 
-```
 docker compose up --build --scale backend=3 -d
-```
 
 Test obciążeniowy (wysyła 300 równoległych zapytań przez Nginx i wypisuje rozkład po instancjach):
 
-```
 py scripts/load_test.py
-```
+
 
 Dowód rozkładu ruchu:
 
@@ -325,12 +327,22 @@ Dowód rozkładu ruchu:
 - logi Nginx (`docker compose logs nginx` – różne adresy `upstream=...`) oraz logi replik (`docker compose logs backend`)
 - Prometheus (`http://localhost:9090/targets` – 3 osobne instancje backendu) i Grafana (`http://localhost:3000` – panel „Zapytania na sekundę wg instancji backendu”)
 
+## Moduł bonusowy: alerty / detekcja anomalii
+
+Przy każdym utworzeniu rezerwacji (`POST /reservations`) backend sprawdza dwie proste reguły progowe na podstawie danych w PostgreSQL (bezstanowo, działa także przy skalowaniu):
+
+- `too_many_reservations` – co najmniej 3 rezerwacje z tego samego adresu e-mail w ciągu ostatnich 60 sekund,
+- `high_occupancy` – osiągnięcie co najmniej 80% zajętych miejsc dla danego wydarzenia.
+
+Przekroczenie progu zapisuje wpis w tabeli `alerts` oraz zwiększa licznik Prometheusa `alerts_triggered_total{rule="..."}`. Wykryte alerty są dostępne przez `GET /alerts`, w zakładce **Alerty** we frontendzie oraz na panelu **„Alerty (detekcja anomalii)”** w Grafanie.
+
 ## Testy
 
 Automatyczne testy endpointów backendu  znajdują się w katalogu backend/tests/:
 
 - `backend/tests/test_events.py` – `GET /events`, `GET /events/{event_id}/seats` (200, 404, 422 i cache), `GET /health` (200, 503), `GET /metrics`
 - `backend/tests/test_reservations.py` – `GET`, `POST`, `PATCH`, `DELETE` dla `/reservations` (wszystkie przypadki poprawne i błędów: 400, 404, 409, 422) oraz `GET /reservations/{reservation_id}/history` (weryfikacja zapisu historii zmian z nagłówkiem `X-User`)
+- `backend/tests/test_alerts.py` – `GET /alerts` (200, 400, 422) oraz wyzwalanie obu reguł progowych (`too_many_reservations`, `high_occupancy`) i licznika `alerts_triggered_total`
 
 Każdy test działa na prawdziwej bazie PostgreSQL wewnątrz transakcji wycofywanej (`ROLLBACK`) po zakończeniu testu, więc testy nie modyfikują istniejących danych aplikacji.
 
@@ -347,3 +359,4 @@ docker compose exec backend pytest -v
 - dashboard Grafany
 - edycja README
 - pokrycie testów
+- dodanie danych startowych
