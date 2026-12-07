@@ -360,3 +360,4 @@ docker compose exec backend pytest -v
 - edycja README
 - pokrycie testów
 - dodanie danych startowych
+- pomoc przy pisaniu frontendu
