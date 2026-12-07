@@ -13,8 +13,8 @@ Moduły bonusowe: cache (Redis), monitoring (Prometheus + Grafana), skalowanie (
 | `backend` | własny obraz (FastAPI, uvicorn) | brak | bezstanowe API (HTTP + JSON), jedyny kontener łączący się z bazą |
 | `db` | `postgres:16-alpine` | brak | baza danych, dostępna tylko w sieci Compose |
 | `redis` | `redis:7-alpine` | brak | cache listy miejsc |
-| `prometheus` | `prom/prometheus` | 9090 | zbieranie metryk z backendu |
-| `grafana` | `grafana/grafana` | 3000 | dashboard z metrykami |
+| `prometheus` | `prom/prometheus:v3.16.0` | 9090 | zbieranie metryk z backendu |
+| `grafana` | `grafana/grafana:13.3.2` | 3000 | dashboard z metrykami |
 
 Kolejność startu pilnują healthchecki (`depends_on` z `condition: service_healthy`).
 Komunikacja odbywa się przez dwie jawnie zdefiniowane sieci Docker (`bridge`):
