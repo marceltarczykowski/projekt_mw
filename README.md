@@ -361,3 +361,4 @@ docker compose exec backend pytest -v
 - pokrycie testów
 - dodanie danych startowych
 - pomoc przy pisaniu frontendu
+- pomoc przy pisaniu endpointu patch
